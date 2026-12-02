@@ -1,0 +1,199 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Tocando agora</title>
+<style>
+  html,body{margin:0;padding:0;background:transparent;overflow:hidden;
+    font-family:"Segoe UI",system-ui,Arial,sans-serif;color:#fff}
+  body.preview{background:#15181d}
+  #card{position:fixed;left:0;top:0;box-sizing:border-box;display:flex;align-items:center;
+    gap:16px;padding:18px 22px;border-radius:14px;background:rgba(20,23,28,.82);width:560px}
+  body.nobg #card{background:transparent;padding:0}
+  /* vinil: disco preto com sulcos, capa do album no selo do meio */
+  #disc{position:relative;width:96px;height:96px;flex:0 0 auto;border-radius:50%;
+    box-shadow:0 6px 18px rgba(0,0,0,.55);
+    background:
+      repeating-radial-gradient(circle at 50% 50%,
+        rgba(255,255,255,.055) 0 1px, rgba(0,0,0,0) 1px 3px),
+      radial-gradient(circle at 50% 50%, #2a2a2e 0 17%, #0d0d0f 18%, #141418 55%, #0a0a0c 100%);
+    animation:spin 3.7s linear infinite}           /* o JS ajusta pelo ?rpm= */
+  #disc::after{content:"";position:absolute;inset:0;border-radius:50%;pointer-events:none;
+    background:linear-gradient(115deg,rgba(255,255,255,.16) 0 8%,rgba(255,255,255,0) 22%,
+      rgba(255,255,255,0) 60%,rgba(255,255,255,.10) 74%,rgba(255,255,255,0) 88%)}
+  #art{position:absolute;left:50%;top:50%;width:42%;height:42%;transform:translate(-50%,-50%);
+    border-radius:50%;object-fit:cover;background:#1b1e24;
+    box-shadow:0 0 0 1px rgba(0,0,0,.6)}
+  #hole{position:absolute;left:50%;top:50%;width:6%;height:6%;transform:translate(-50%,-50%);
+    border-radius:50%;background:#15181d;box-shadow:0 0 0 1px rgba(255,255,255,.12)}
+  @keyframes spin{to{transform:rotate(360deg)}}
+  body.paused #disc{animation-play-state:paused}
+  #disc.hide,#art.hide{display:none}
+  #txt{min-width:0;flex:1 1 auto;display:flex;flex-direction:column;gap:5px}
+  .row{display:flex;align-items:center;gap:10px}
+  #eq{display:flex;align-items:flex-end;gap:2px;height:14px;flex:0 0 auto}
+  #eq i{display:block;width:3px;border-radius:2px;background:#0e7a0d;height:4px;
+    animation:bounce .9s ease-in-out infinite}
+  #eq i:nth-child(2){animation-duration:.6s}
+  #eq i:nth-child(3){animation-duration:1.1s}
+  #eq i:nth-child(4){animation-duration:.75s}
+  @keyframes bounce{0%,100%{height:3px}50%{height:14px}}
+  body.paused #eq i{animation-play-state:paused;height:4px;background:#8a94a4}
+  #titlewrap{overflow:hidden;white-space:nowrap;flex:1 1 auto;min-width:0}
+  /* a borda so desbota quando o titulo esta deslizando, senao come a 1a letra */
+  #titlewrap.rolling{
+    mask-image:linear-gradient(90deg,transparent,#000 12px,#000 calc(100% - 12px),transparent);
+    -webkit-mask-image:linear-gradient(90deg,transparent,#000 12px,#000 calc(100% - 12px),transparent)}
+  #title{display:inline-block;font-weight:600;font-size:22px;white-space:nowrap}
+  /* por cima de video o texto precisa de sombra, senao some no fundo claro */
+  #title,#artist,#times{text-shadow:0 1px 3px rgba(0,0,0,.85),0 0 10px rgba(0,0,0,.6)}
+  #title.roll{animation:roll linear infinite}
+  @keyframes roll{0%{transform:translateX(0)}8%{transform:translateX(0)}
+    92%{transform:translateX(var(--d))}100%{transform:translateX(var(--d))}}
+  #artist{font-size:15px;color:#dde3ec;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  #track{height:5px;border-radius:3px;background:rgba(0,0,0,.45);overflow:hidden;
+    box-shadow:0 1px 3px rgba(0,0,0,.5)}
+  #fill{height:100%;width:0%;background:#0e7a0d;border-radius:3px}
+  #times{display:flex;justify-content:space-between;font-size:13px;color:#c3cbd8;
+    font-variant-numeric:tabular-nums}
+  #err{position:fixed;left:20px;bottom:8px;font-size:12px;color:#ff8a8a}
+  .hide{display:none !important}
+  body.idle #card{opacity:.0;transition:opacity .4s ease}
+</style>
+</head>
+<body>
+<div id="card">
+  <div id="disc"><img id="art" alt=""><span id="hole"></span></div>
+  <div id="txt">
+    <div class="row">
+      <span id="eq"><i></i><i></i><i></i><i></i></span>
+      <span id="titlewrap"><span id="title">Nada tocando</span></span>
+    </div>
+    <div id="artist"></div>
+    <div id="track"><div id="fill"></div></div>
+    <div id="times"><span id="tnow">0:00</span><span id="ttot">0:00</span></div>
+  </div>
+</div>
+<div id="err"></div>
+
+<script>
+(function(){
+'use strict';
+var qs = new URLSearchParams(location.search);
+function opt(k,d){ return qs.has(k) ? qs.get(k) : d; }
+var E = function(id){ return document.getElementById(id); };
+var card = E('card');
+
+/* ---- aparencia pela URL ---- */
+var accent = opt('accent','#0e7a0d');   // Xbox Green
+var layout = opt('layout','full');        // full | compact | text
+var scale  = parseFloat(opt('scale',1)) || 1;
+var showArt = opt('art','1') !== '0';
+var hideIdle = opt('hideidle','1') !== '0';   // esconde o card quando nada toca
+
+if (opt('bg','1') === '0') document.body.classList.add('nobg');
+card.style.transformOrigin = 'top left';
+card.style.transform = 'scale(' + scale + ')';
+card.style.left = (parseFloat(opt('x',0))||0) + 'px';
+card.style.top  = (parseFloat(opt('y',0))||0) + 'px';
+card.style.width = (parseFloat(opt('w',560))||560) + 'px';
+E('title').style.fontSize = (parseFloat(opt('size',22))||22) + 'px';
+E('fill').style.background = accent;
+E('eq').querySelectorAll('i').forEach(function(b){ b.style.background = accent; });
+var artSize = parseFloat(opt('artsize',96))||96;
+E('disc').style.width = E('disc').style.height = artSize + 'px';
+// 3,7 s por volta = ~16 rpm (o vinil de verdade gira a 33 1/3)
+E('disc').style.animationDuration = (parseFloat(opt('rpm',0)) > 0
+  ? (60/parseFloat(opt('rpm'))) : 3.7) + 's';
+if (!showArt || opt('vinyl','1') === '0') E('disc').classList.add('hide');
+if (opt('eq','1') === '0') E('eq').classList.add('hide');
+if (layout === 'compact'){ E('times').classList.add('hide'); }
+if (layout === 'text'){          // so o texto, sem disco
+  E('times').classList.add('hide'); E('track').classList.add('hide');
+  E('disc').classList.add('hide');
+}
+if (layout === 'vinyl'){         // so o disco girando, sem texto
+  E('txt').classList.add('hide');
+  card.style.width = 'auto';
+}
+if (!window.obsstudio) document.body.classList.add('preview');
+
+/* ---- dados ---- */
+var S = null, artTag = '';
+
+function fetchStatus(){
+  fetch('/status', {cache:'no-store'})
+    .then(function(r){ return r.json(); })
+    .then(function(j){
+      S = j;
+      E('err').textContent = j.error || '';
+      if (j.art_tag !== artTag){
+        artTag = j.art_tag;
+        if (j.has_art){ E('art').src = '/art?t=' + artTag; E('art').style.visibility='visible'; }
+        else { E('art').removeAttribute('src'); E('art').style.visibility='hidden'; }
+      }
+    })
+    .catch(function(e){
+      E('err').textContent = 'Ponte da musica offline (' + e.message + ')';
+      if (S) S.playing = false;
+    });
+}
+setInterval(fetchStatus, 1000);
+fetchStatus();
+
+function mmss(sec){
+  sec = Math.max(0, Math.floor(sec));
+  var m = Math.floor(sec/60), s = sec%60;
+  return m + ':' + String(s).padStart(2,'0');
+}
+
+/* o titulo longo passa deslizando, e so se nao couber */
+var rollFor = '';
+function setupRoll(){
+  var t = E('title'), w = E('titlewrap');
+  var over = t.scrollWidth - w.clientWidth;
+  t.classList.remove('roll'); w.classList.remove('rolling');
+  if (over > 4 && opt('scroll','1') !== '0'){
+    w.classList.add('rolling');
+    t.style.setProperty('--d', (-over - 8) + 'px');
+    t.style.animationDuration = Math.max(6, (over + 80) / 28) + 's';
+    void t.offsetWidth;            // reinicia a animacao
+    t.classList.add('roll');
+  }
+}
+
+var lastTitle = '', lastArtist = '';
+function render(){
+  if (!S) return;
+  var playing = !!S.playing;
+  var has = !!(S.title || S.artist);
+  document.body.classList.toggle('paused', !playing);
+  document.body.classList.toggle('idle', hideIdle && !has);
+
+  if (S.title !== lastTitle){
+    lastTitle = S.title;
+    E('title').textContent = S.title || 'Nada tocando';
+    rollFor = '';
+  }
+  if (S.artist !== lastArtist){
+    lastArtist = S.artist;
+    E('artist').textContent = S.artist || (has ? '' : S.ok ? 'Abra o Spotify e de o play' : '');
+  }
+  if (rollFor !== lastTitle){ rollFor = lastTitle; setupRoll(); }
+
+  // a posicao vem com a hora em que valia; aqui ela anda sozinha
+  var pos = S.position || 0;
+  if (playing && S.pos_at) pos += Math.max(0, Date.now()/1000 - S.pos_at);
+  var dur = S.duration || 0;
+  if (dur > 0) pos = Math.min(pos, dur);
+
+  E('fill').style.width = (dur > 0 ? (pos/dur*100) : 0) + '%';
+  E('tnow').textContent = mmss(pos);
+  E('ttot').textContent = dur > 0 ? mmss(dur) : '--:--';
+  E('track').style.visibility = dur > 0 ? 'visible' : 'hidden';
+}
+setInterval(render, 200);
+})();
+</script>
+</body>
+</html>

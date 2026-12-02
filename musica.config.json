@@ -1,0 +1,15 @@
+{
+  "http_port": 7789,
+  "prefer": [
+    "Spotify",
+    "VLC"
+  ],
+  "follow_playing": true,
+  "poll_seconds": 1.0,
+  "ignore": [],
+  "vlc": {
+    "enabled": true,
+    "port": 9080,
+    "password": "obs"
+  }
+}
